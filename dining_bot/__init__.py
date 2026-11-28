@@ -1,0 +1,1 @@
+# Empty, only exists so dining_bot may be recognized as a package
