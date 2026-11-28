@@ -2,6 +2,8 @@ from datetime import date, timedelta
 
 import requests
 
+from dining_bot.models import DailyMenu
+
 # URL to v3 of Purdue Dining API used in this project
 GRAPHQL_URL = "https://api.hfs.purdue.edu/menus/v3/GraphQL"
 
@@ -30,6 +32,7 @@ fragment MenuFields on DiningCourt {
             itemId
             name
             traits { name type }
+            nutritionFacts { name value label dailyValueLabel }
           }
         }
       }
@@ -84,16 +87,15 @@ class DiningClient:
 
 
     # Converts the JSON data of one day of menus into useable model
-    def _to_model(self, raw: dict[str, dict]):
-        # TODO: Implement model conversion method
-        return raw
+    def _to_model(self, day: date, raw: dict[str, dict]) -> DailyMenu:
+        return DailyMenu.from_json(day, raw)
 
     # Gets the parsed data of one day's menus
-    def get_menu(self, day: date):
-        return self._to_model(self.get_raw_menu(day))
+    def get_menu(self, day: date) -> DailyMenu:
+        return self._to_model(day, self.get_raw_menu(day))
 
     # Gets the parsed data of a range of dates' menus
-    def get_menus(self, start: date, end: date) -> dict:
+    def get_menus(self, start: date, end: date) -> dict[date, DailyMenu]:
         # Basic check to make sure range is proper
         if end < start:
             raise ValueError(f"end ({end}) is before start ({start})")

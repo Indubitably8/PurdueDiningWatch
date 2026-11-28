@@ -1,0 +1,132 @@
+from dataclasses import dataclass, field
+from datetime import date, datetime
+
+
+# One nutrition fact for an offering, e.g. Protein: value=11.082, label="11g", daily_value="11%"
+@dataclass(frozen=True)
+class NutritionFact:
+    name: str
+    value: float | None  # exact amount
+    label: str | None
+    daily_value: str | None  # percent of daily value
+
+    # Builds a NutritionFact from one entry of an item's "nutritionFacts" list
+    @classmethod
+    def from_json(cls, data: dict) -> "NutritionFact":
+        return cls(
+            name=data["name"],
+            value=data.get("value"),
+            label=data.get("label") or None,
+            daily_value=data.get("dailyValueLabel") or None,
+        )
+
+
+# One food offering at a station, with its tags (allergens/preferences) and nutrition facts
+@dataclass(frozen=True)
+class Offering:
+    id: str
+    name: str
+    tags: list[str] = field(default_factory=list) # List of all dieatary restricitons and preferences which apply
+    nutrition: dict[str, NutritionFact] = field(default_factory=dict)  # keyed by fact name
+
+    # Builds an Offering from one entry of a station's "items" list
+    @classmethod
+    def from_json(cls, data: dict) -> "Offering":
+        item = data["item"]
+        facts = (NutritionFact.from_json(fact) for fact in item.get("nutritionFacts") or [])
+        return cls(
+            id=item["itemId"],
+            name=data.get("displayName") or item["name"],
+            tags=[trait["name"] for trait in item.get("traits") or []],
+            nutrition={fact.name: fact for fact in facts},
+        )
+
+    # Returns True if this offering has the given tag (not case-sensitive)
+    def has_tag(self, tag: str) -> bool:
+        return tag.lower() in (t.lower() for t in self.tags)
+
+
+# One station within a meal and the offerings it serves
+@dataclass(frozen=True)
+class Station:
+    name: str
+    notes: str | None = None
+    offerings: list[Offering] = field(default_factory=list)
+
+    # Builds a Station from one entry of a meal's "stations" list
+    @classmethod
+    def from_json(cls, data: dict) -> "Station":
+        return cls(
+            name=data["name"],
+            notes=data.get("notes"),
+            offerings=[Offering.from_json(item) for item in data.get("items") or []],
+        )
+
+
+# One meal at a dining hall, with its hours, status, and stations
+@dataclass(frozen=True)
+class Meal:
+    name: str
+    type: str
+    status: str
+    start: datetime | None = None
+    end: datetime | None = None
+    notes: str | None = None
+    stations: list[Station] = field(default_factory=list)
+
+    # Builds a Meal from one entry of a daily menu's "meals" list
+    @classmethod
+    def from_json(cls, data: dict) -> "Meal":
+        return cls(
+            name=data["name"],
+            type=data.get("type"),
+            status=data.get("status"),
+            start=_parse_time(data.get("startTime")),
+            end=_parse_time(data.get("endTime")),
+            notes=data.get("notes"),
+            stations=[Station.from_json(station) for station in data.get("stations") or []],
+        )
+
+    # True if the meal is being served
+    @property
+    def is_open(self) -> bool:
+        return self.status == "OPEN"
+
+
+# One dining hall's menu for a single day
+@dataclass(frozen=True)
+class DiningHall:
+    name: str
+    notes: str | None = None
+    meals: list[Meal] = field(default_factory=list)
+
+    # Builds a DiningHall from one hall's raw JSON (its "dailyMenu" may be null if there's no menu)
+    @classmethod
+    def from_json(cls, data: dict) -> "DiningHall":
+        menu = data.get("dailyMenu") or {}
+        return cls(
+            name=data["name"],
+            notes=menu.get("notes"),
+            meals=[Meal.from_json(meal) for meal in menu.get("meals") or []],
+        )
+
+    # Returns the meal with the given name (case-insensitive), or None if there isn't one
+    def get_meal(self, name: str) -> Meal | None:
+        return next((meal for meal in self.meals if meal.name.lower() == name.lower()), None)
+
+
+# The menus of every dining hall for one day
+@dataclass(frozen=True)
+class DailyMenu:
+    date: date
+    halls: dict[str, DiningHall] = field(default_factory=dict)  # keyed by hall name
+
+    # Builds a DailyMenu from DiningClient.get_raw_menu's output ({hall name: raw hall JSON})
+    @classmethod
+    def from_json(cls, day: date, raw: dict[str, dict]) -> "DailyMenu":
+        return cls(date=day, halls={name: DiningHall.from_json(data) for name, data in raw.items()})
+
+
+# Converts an ISO timestamp like "2026-11-30T07:00:00-05:00" to a datetime (None stays None)
+def _parse_time(value: str | None) -> datetime | None:
+    return datetime.fromisoformat(value) if value else None
