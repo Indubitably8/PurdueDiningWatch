@@ -11,7 +11,7 @@ Pulls daily menus from the Purdue Dining API, checks them against each person's 
 
 ## Tech stack
 - **Python 3**: all logic, organized into classes (`DiningClient`, `Ranker`, `Notifier`)
-- **Purdue Dining API** (`api.hfs.purdue.edu/menus/v2`): public, keyless source for menus, allergens, and locations
+- **Purdue Dining API** (`api.hfs.purdue.edu/menus/v3`): public, keyless source for menus, allergens, and locations
 - **requests**: HTTP calls to the API and ntfy
 - **ntfy**: push notifications to a shared topic
 - **smtplib / Gmail SMTP**: email delivery using a Gmail app password
