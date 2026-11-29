@@ -1,25 +1,159 @@
 # Purdue Dining Watch
 
-Pulls daily menus from the Purdue Dining API, checks them against each person's dietary restrictions and preferences, and notifies the group (via ntfy or email) who can eat what and where.
+A bot that reads each day's Purdue dining menus, finds the dining hall where everyone in your group has something they like, and notifies the group through ntfy and email.
 
-## MVP
-- Fetch and parse daily menus
-- Web UI for entering preferences
-- Load preferences form JSON file
-- Score locations per person and meal
-- Send results via ntfy and email
+## The Problem
 
-## Tech stack
-- **Python 3**: all logic, organized into classes (`DiningClient`, `Ranker`, `Notifier`)
-- **Purdue Dining API** (`api.hfs.purdue.edu/menus/v3`): public, keyless source for menus, allergens, and locations
-- **requests**: HTTP calls to the API and ntfy
-- **ntfy**: push notifications to a shared topic
-- **smtplib / Gmail SMTP**: email delivery using a Gmail app password
-- **cron**: runs the bot once a day on the server PC
-- **Git**: version control
+Picking a dining hall as a group is harder than it should be. Every person has foods they love, foods they'll tolerate, foods they hate, and sometimes allergies or dietary restrictions. Menus change every day across five dining courts, so finding a hall where *everyone* has something good to eat means someone has to check every menu, every meal, against every person. Purdue Dining Watch automates that: it checks each menu against each person's tastes and restrictions, scores every dining hall, and sends the group one message saying where to go and what's worth getting.
 
-## Future plans
-- Deploy to server PC with daily cron job
-- Testing and polish
-- Login system for Web UI
-- Support for multiple groups
+## How It Works
+
+![System diagram](SystemDiagram.png)
+
+1. **`main.py`** runs once per day (by hand now, by cron later). It uses today's date, or a date passed as an argument.
+2. **`DiningClient`** sends a single GraphQL request to the Purdue Dining API (v3) for the menus of all five main dining courts on that day, and parses the response into model objects: `DailyMenu` → `DiningHall` → `Meal` → `Station` → `Offering`.
+3. **`DataManager`** loads the saved data from JSON files:
+   - the bot's settings (`config.json`)
+   - every group and its users (`groups/*.json`)
+   - every food seen so far (`foods.json`)
+   - a list of "ignored" foods, such as condiments and minor sides, that shouldn't count as something new to try (`ignored_foods.json`)
+4. **The ranker** (`ranker.py`) scores each dining hall for each of the group's meals:
+   - Each user's offerings are sorted into **favorites** (3 points), **mehs** (1 point), **hates** (0 points) and **new** items (0.5 points; 0 for picky users). Each category has a cap so a huge menu can't win on volume alone.
+   - Items with one of a user's **restriction** tags (for example "Peanuts") are skipped. New items must have every one of the user's **preference** tags (for example "Vegan").
+   - A hall is only recommended if **every** member has at least one favorite or meh there. Halls are sorted by the group's total score.
+5. **`Notifier`** formats the best hall into a message with its hours, popular picks and a one-line summary per person. It posts the message to the group's own ntfy topic and emails it through Gmail SMTP (members are in Bcc). Whether each notification was sent is logged to `logs/notifications.log`.
+
+## Tech Stack
+
+| | |
+|---|---|
+| **Language** | Python 3 (developed on 3.14) |
+| **Libraries** | `requests` (HTTP for the API and ntfy). Standard library: `smtplib`/`email` (Gmail), `dataclasses` (models), `json`, `logging`, `argparse`, `secrets` |
+| **External services** | Purdue Dining API v3 (GraphQL, no key needed), ntfy.sh (push notifications), Gmail SMTP (email) |
+| **Data storage** | JSON files in `data/` (foods, ignored foods) and `data/secret/` (config and groups, which are gitignored), plus a plain-text log in `logs/` |
+| **Tools** | PyCharm, Git/GitHub. cron is planned for daily runs on a Linux PC |
+
+## Setup
+
+**Requirements:** Python 3.10 or newer, and Git.
+
+1. **Clone the repo and enter it**
+   ```bash
+   git clone https://github.com/Indubitably8/PurdueDiningWatch.git
+   cd PurdueDiningWatch
+   ```
+
+2. **Create a virtual environment and install dependencies**
+   ```bash
+   python3 -m venv .venv
+   source .venv/bin/activate        # Windows: .venv\Scripts\activate
+   pip install -r requirements.txt
+   ```
+
+3. **Create a group.** Group files are private and not in the repo, so make one at `data/secret/groups/my-group.json`. Favorites, mehs and hates are **item IDs**. Look up IDs by food name in `data/foods.json`.
+   ```json
+   {
+     "name": "My Group",
+     "meals": ["Lunch", "Dinner"],
+     "users": [
+       {
+         "username": "Alice",
+         "favorites": ["76759e78-e23e-4e43-b077-e7e03dfafb0f", "923de590-b346-44f9-962d-dbec39f26ab5"],
+         "mehs": ["fe840b88-8888-4e79-ab2e-814dd9e7a45f"],
+         "hates": [],
+         "preferences": [],
+         "restrictions": ["Peanuts"],
+         "picky": false,
+         "email": null
+       }
+     ]
+   }
+   ```
+   (Those IDs are Margherita Pizza, Fried Rice and Salad Bar.) Leave out `ntfy_code`. On the first run the bot gives the group a random code and saves it to the file.
+
+4. **(Optional) Turn on email.** The first run creates `data/secret/config.json` with default settings. Put a Gmail address and a Gmail app password in `gmail_address` and `gmail_app_password`, or set the `GMAIL_ADDRESS` and `GMAIL_APP_PASSWORD` environment variables instead. If these are blank, email is skipped and ntfy still works.
+
+5. **Run it**
+   ```bash
+   python main.py               # today's menus
+   python main.py 2026-11-30    # a specific date (YYYY-MM-DD)
+   python main.py --help
+   ```
+
+6. **Get the notification.** The run prints the group's topic (`PurdueDiningWatch-<code>`). Subscribe to it in the ntfy app or open `https://ntfy.sh/PurdueDiningWatch-<code>` in a browser.
+
+### Example
+
+**Input:** the group "Test Group" (3 users, meals Lunch and Dinner) and the date `2026-11-30`. The user John has these lists:
+- **favorites:** Margherita Pizza, Fried Rice
+- **mehs:** Salad Bar, Kettle Potato Chips
+- **hates:** Kiwi
+
+```bash
+python main.py 2026-11-30
+```
+
+**Console output (Lunch section):**
+```
+===== Test Group: Lunch on 2026-11-30 (2 of 5 halls work for everyone) =====
+
+#1 Earhart: 27.0 points
+  John    12.0 pts | favs: ['Fried Rice', 'Margherita Pizza'] | mehs: ['Salad Bar'] | hates: ['Kiwi'] | new: 25
+  Gavin    5.0 pts | favs: ['Chinese Spicy Pork with Rice Noodles'] | mehs: ['Mini Spring Rolls', 'Margherita Pizza'] | hates: [] | new: 25
+  Grace   10.0 pts | favs: ['Vegetarian Burger'] | mehs: ['Fried Rice', 'Salad Bar'] | hates: [] | new: 18
+
+#2 Ford: 18.0 points
+  John     6.0 pts | favs: [] | mehs: ['Kettle Potato Chips'] | hates: [] | new: 37
+  Gavin    4.0 pts | favs: ['Chinese Spicy Pork with Rice Noodles'] | mehs: ['Mini Spring Rolls'] | hates: [] | new: 36
+  Grace    8.0 pts | favs: ['Vegetarian Burger'] | mehs: [] | hates: [] | new: 28
+
+ntfy: sent | email: sent (3 recipients)
+```
+
+**Notification sent to ntfy and email:**
+```
+Lunch on Mon, Nov 30 — Earhart
+
+Earhart · 11:00 AM – 2:00 PM · 27.0 pts
+
+Popular picks:
+• Fried Rice (2/3)
+• Margherita Pizza (2/3)
+• Salad Bar (2/3)
+
+For each person:
+• John: loves Fried Rice, Margherita Pizza; fine with Salad Bar; 25 new to try
+• Gavin: loves Chinese Spicy Pork with Rice Noodles; fine with Mini Spring Rolls, Margherita Pizza
+• Grace: loves Vegetarian Burger; fine with Fried Rice, Salad Bar; 18 new to try
+
+Note: A dining court supervisor can provide allergen information for menu offerings not posted in the app.
+```
+
+**Log line (`logs/notifications.log`):**
+```
+2026-11-30 10:00:03 INFO day=2026-11-30 group="Test Group" meal=Lunch hall=Earhart | ntfy: sent | email: sent (3 recipients)
+```
+
+## Roadmap
+
+- [x] Set up the project structure and PyCharm environment
+- [x] Build `DiningClient` to fetch menus from the Purdue Dining API (moved from v2 to the GraphQL v3 API)
+- [x] Parse menus into models (`DailyMenu`, `DiningHall`, `Meal`, `Station`, `Offering`, `NutritionFact`)
+- [x] `User` model with favorites, mehs, hates, preferences, restrictions and a picky flag
+- [x] Ranking system: per-user scoring with caps, group scoring, popular items, and only recommending halls everyone can eat at
+- [x] ntfy notifications with formatted messages
+- [x] Email notifications through Gmail SMTP
+- [x] Save food names, ignored foods, config and groups as JSON (`DataManager`)
+- [x] Settings moved into a config file with defaults and environment-variable fallbacks
+- [x] Multiple groups, each with its own meals and ntfy topic
+- [x] Command-line date argument (defaults to today)
+- [x] Notification logging
+- [ ] Retry failed network requests
+- [ ] Web UI for entering preferences
+- [ ] Login system for the web UI
+- [ ] Deploy to the Linux PC with a daily cron job
+- [ ] Testing and polish
+
+## Demo
+
+[Video walkthrough]()

@@ -8,6 +8,8 @@ from dining_bot.models import Group
 
 # The project's data/ folder, found relative to this file so it works from any working directory (e.g. cron)
 DATA_DIR = Path(__file__).resolve().parent.parent / "data"
+# The project's logs/ folder, found the same way
+LOGS_DIR = Path(__file__).resolve().parent.parent / "logs"
 
 # Secret settings that fall back to an environment variable when left blank in the config file
 _ENV_FALLBACKS = {

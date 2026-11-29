@@ -1,3 +1,4 @@
+import argparse
 from datetime import date
 
 from dining_bot.data_manager import DataManager
@@ -5,15 +6,19 @@ from dining_bot.dining_client import DiningClient
 from dining_bot.notifier import Notifier
 from dining_bot.ranker import rank_meal
 
-# Settings for test
-TEST_DAY = date(2026, 11, 30)  # Monday
+# Command-line arguments; with no date, uses today
+parser = argparse.ArgumentParser(description="Rank dining halls for each group and send notifications")
+parser.add_argument("day", nargs="?", type=date.fromisoformat, default=date.today(),
+                    help="menu date as YYYY-MM-DD (default: today)")
+args = parser.parse_args()
+DAY: date = args.day
 
 data = DataManager()
 config = data.load_config()  # data/secret/config.json (filled with defaults if blank)
 client = DiningClient(config)
 client.item_names.update(data.load_foods())  # start with every food seen on previous runs
 
-menu = client.get_menu(TEST_DAY)
+menu = client.get_menu(DAY)
 data.save_foods(client.item_names)  # save any new foods from this menu
 ignored = data.load_ignored()
 
@@ -28,7 +33,7 @@ for group in groups:
     for meal_name in group.meals:
         # Runs ranker and prints results all fancily and stuff
         rankings = rank_meal(menu, group, meal_name, ignored, config)
-        print(f"\n===== {group.name}: {meal_name} on {TEST_DAY} "
+        print(f"\n===== {group.name}: {meal_name} on {DAY} "
               f"({len(rankings)} of {len(menu.halls)} halls work for everyone) =====")
 
         for place, ranking in enumerate(rankings, start=1):
@@ -55,8 +60,5 @@ for group in groups:
                 print(f"    {', '.join(users)}: {[o.name for o in items]}")
 
         # Sends the best option via ntfy (the group's topic) and email (Gmail login from config, or env vars as a fallback)
-        email_ready = bool(config.gmail_address and config.gmail_app_password
-                           and any(user.email for user in group.users))
-        if group.ntfy_topic or email_ready:
-            notifier.notify(TEST_DAY, meal_name, group, rankings)
-        print(f"\nntfy: {'posted to ' + group.ntfy_topic if group.ntfy_topic else 'skipped'} | email: {'sent' if email_ready else 'skipped'}")
+        results = notifier.notify(DAY, meal_name, group, rankings)  # also logged to logs/notifications.log
+        print(f"\nntfy: {results['ntfy']} | email: {results['email']}")

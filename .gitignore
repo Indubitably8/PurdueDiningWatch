@@ -3,3 +3,4 @@
 *.pyc
 .DS_STORE
 data/secret/*
+logs/*
