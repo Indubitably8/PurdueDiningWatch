@@ -22,22 +22,16 @@ class Notifier:
         self.log_path = logs_dir / "notifications.log"
         self._log = _file_logger("dining_bot.notifications", self.log_path)
 
-    # Sends the best dining hall for a meal on a given day (rankings = rank_meal output, best first) to the ntfy topic and to every user in the group with an email.
-    # Returns each channel's result, e.g. {"ntfy": "sent", "email": "failed: <error>"}; one channel failing doesn't stop the other.
-    # The results are also logged (as ERROR if anything failed)
-    def notify(self, day: date, meal_name: str, group: Group, rankings: list[Ranking]) -> dict[str, str]:
-        day_text = f"{day:%a}, {day:%b} {day.day}"
-
-        if rankings:
-            best = rankings[0]
-            title = f"{meal_name} on {day_text} — {best.hall.name}"
-            message = _format_ranking(best, self.config)
-            tags = ["fork_and_knife"]
-        else:
-            # Warning message in case nobody can agree
-            title = f"{meal_name} on {day_text}"
-            message = "No dining hall has something everyone likes for this meal."
-            tags = ["warning"]
+    # Sends a group's daily report: the best dining hall for each of its meals on the given day, as one message to
+    # the group's ntfy topic and to every user in the group with an email.
+    # rankings_by_meal = {meal name: rank_meal output (best first)}.
+    # Returns each channel's result, e.g. {"ntfy": "sent", "email": "failed: <error>"}; one channel failing doesn't
+    # stop the other. The results are also logged (as ERROR if anything failed).
+    def notify_report(self, day: date, group: Group, rankings_by_meal: dict[str, list[Ranking]]) -> dict[str, str]:
+        title = f"Dining report — {day:%a}, {day:%b} {day.day}"
+        message = _format_report(rankings_by_meal, self.config)
+        any_hall = any(rankings_by_meal.values())
+        tags = ["fork_and_knife"] if any_hall else ["warning"]
 
         results = {"ntfy": "skipped", "email": "skipped"}
 
@@ -60,9 +54,10 @@ class Notifier:
         except Exception as error:
             results["email"] = f"failed: {error}"
 
-        best = rankings[0].hall.name if rankings else "none"
-        line = (f"day={day} group=\"{group.name}\" meal={meal_name} hall={best} | "
-                f"ntfy: {results['ntfy']} | email: {results['email']}")
+        halls = " ".join(f"{meal.replace(' ', '_')}={rankings[0].hall.name if rankings else 'none'}"
+                         for meal, rankings in rankings_by_meal.items())
+        line = " ".join(part for part in (f"day={day}", f"group=\"{group.name}\"", halls) if part)
+        line += f" | ntfy: {results['ntfy']} | email: {results['email']}"
         failed = any(result.startswith("failed") for result in results.values())
         self._log.log(logging.ERROR if failed else logging.INFO, line)
         return results
@@ -154,8 +149,25 @@ def _format_ranking(ranking: Ranking, config: Config) -> str:
     for user_ranking in ranking.user_rankings.values():
         lines.append(f"• {user_ranking.user.display_name}: {_summarize_user(user_ranking, config.summary_items_shown)}")
 
-    # Dining hall's note at the bottom, if it has one
-    if ranking.hall.notes:
-        lines += ["", f"Note: {ranking.hall.notes}"]
-
     return "\n".join(lines)
+
+
+# Converts a whole day's rankings ({meal name: rankings, best first}) into the daily report's message body:
+# one section per meal, then each different dining hall note once at the bottom
+def _format_report(rankings_by_meal: dict[str, list[Ranking]], config: Config) -> str:
+    sections: list[str] = []
+    notes: list[str] = []
+    for meal_name, rankings in rankings_by_meal.items():
+        if rankings:
+            best = rankings[0]
+            sections.append(f"{meal_name.upper()} · {_format_ranking(best, config)}")
+            if best.hall.notes and best.hall.notes not in notes:
+                notes.append(best.hall.notes)
+        else:
+            sections.append(f"{meal_name.upper()} · No dining hall has something everyone likes.")
+    if not sections:
+        sections.append("This group has no meals set up yet.")
+    body = "\n\n".join(sections)
+    if notes:
+        body += "\n\n" + "\n".join(f"Note: {note}" for note in notes)
+    return body

@@ -2,6 +2,7 @@ import json
 import os
 import re
 from dataclasses import asdict, dataclass, field, fields
+from datetime import date
 from pathlib import Path
 
 from dining_bot.models import Group, User
@@ -78,6 +79,7 @@ class DataManager:
         self.config_path = data_dir / "secret" / "config.json"
         self.groups_dir = data_dir / "secret" / "groups"  # one JSON file per group (name, ntfy code, meals)
         self.users_dir = data_dir / "secret" / "users"  # one JSON file per user, with the name of their one group
+        self.reports_sent_path = data_dir / "secret" / "reports_sent.json"  # {group ntfy_code: last report date}
 
     # Loads every group, with the users it lists (by username) loaded from the users folder.
     # Skipped with a warning: group files without a "name", listed users without a file, users listed by a second
@@ -140,13 +142,28 @@ class DataManager:
 
     # Saves a group to groups/<name>.json (e.g. "Lunch Crew" -> lunch-crew.json, listing its usernames) and each of
     # its users to users/<username>.json (tagged with the group's name); returns the group's file path
-    def save_group(self, group: Group) -> Path:
+    # old_name = the group's name before a rename; its old file is removed if the file name changed
+    def save_group(self, group: Group, old_name: str | None = None) -> Path:
         path = self.groups_dir / f"{_slug(group.name)}.json"
         _write_json(path, _group_file_json(group), sort_keys=False)
+        if old_name:
+            old_path = self.groups_dir / f"{_slug(old_name)}.json"
+            if old_path != path and old_path.exists():
+                old_path.unlink()
         for user in group.users:
             _write_json(self.users_dir / f"{_slug(user.username)}.json",
                         {"group": group.name, **user.to_json()}, sort_keys=False)
         return path
+
+    # The date each group's daily report was last sent, as {group ntfy_code: date}
+    def load_reports_sent(self) -> dict[str, date]:
+        return {code: date.fromisoformat(day) for code, day in _read_json(self.reports_sent_path).items()}
+
+    # Records that a group's report for the given day was sent (keyed by ntfy code, so renaming a group is fine)
+    def mark_report_sent(self, group: Group, day: date) -> None:
+        sent = _read_json(self.reports_sent_path)
+        sent[group.ntfy_code] = day.isoformat()
+        _write_json(self.reports_sent_path, sent)
 
     # Loads the bot's settings; if the config file is missing or blank, fills it with the defaults first
     # Settings added in newer versions are written into an existing file with their defaults (other values are kept)

@@ -10,7 +10,7 @@ Picking a dining hall as a group is harder than it should be. Every person has f
 
 ![System diagram](SystemDiagram.png)
 
-1. **`main.py`** runs once per day (by hand now, by cron later). It uses today's date, or a date passed as an argument.
+1. **`main.py`** is run every 15 minutes by cron. Each group has a **report time** (in 15-minute steps, West Lafayette time). On the first run at or after that time, the group gets that day's report, once per day; a missed run just sends it late. When no report is due, the script stops before contacting the API.
 2. **`DiningClient`** sends a single GraphQL request to the Purdue Dining API (v3) for the menus of all five main dining courts on that day, and parses the response into model objects: `DailyMenu` → `DiningHall` → `Meal` → `Station` → `Offering`.
 3. **`DataManager`** loads the saved data from JSON files:
    - the bot's settings (`config.json`)
@@ -21,7 +21,7 @@ Picking a dining hall as a group is harder than it should be. Every person has f
    - Each user's offerings are sorted into **favorites** (3 points), **mehs** (1 point), **hates** (0 points) and **new** items (0.5 points; 0 for picky users). Each category has a cap so a huge menu can't win on volume alone.
    - Items with one of a user's **restriction** tags (for example "Peanuts") are skipped. New items must have every one of the user's **preference** tags (for example "Vegan").
    - A hall is only recommended if **every** member has at least one favorite or meh there. Halls are sorted by the group's total score.
-5. **`Notifier`** formats the best hall into a message with its hours, popular picks and a one-line summary per person. It posts the message to the group's own ntfy topic and emails it through Gmail SMTP (members are in Bcc). Whether each notification was sent is logged to `logs/notifications.log`.
+5. **`Notifier`** builds one daily report per group: for each of the group's meals, the best hall with its hours, popular picks and a one-line summary per person. It posts the report to the group's own ntfy topic and emails it through Gmail SMTP (members are in Bcc). Whether each notification was sent is logged to `logs/notifications.log`, and the date of each group's last report is kept in `data/secret/reports_sent.json`.
 
 ## Tech Stack
 
@@ -54,18 +54,24 @@ Picking a dining hall as a group is harder than it should be. Every person has f
    ```bash
    python configure.py
    ```
-   Type a group name and a username (case-insensitive; new names are created after a y/n check). Passwords are typed hidden and stored only as Argon2 hashes:
-   - **New group:** set a password for the group.
-   - **New user joining an existing group:** enter the group's password, then set the user's own password.
-   - **Existing user:** enter that user's password to edit them.
-   - Three wrong tries ends the script without saving. A group or user with no password yet (from before passwords existed) is asked to set one.
+   Type the name of the group you want (case-insensitive). Existing groups and users are never listed, so you need to know the name; a name that doesn't exist yet can be created after a y/n check. A new group asks for a password, its meals (for example `Lunch, Dinner`) and its daily report time (for example `7:45am` or `18:30`). Then use the menus:
+   ```
+   Group "Lunch Crew"
+     1) Group settings      → name, meals, report time, change password
+     2) Pick a user         → sort foods, display name, email, preferences, restrictions, picky, change password
+     exit) Save and exit
+   ```
+   Passwords are typed hidden and stored only as Argon2 hashes:
+   - **Group settings, or a new user joining the group:** the group's password (asked once per run).
+   - **Editing an existing user:** that user's password.
+   - Three wrong tries ends the script without saving. A group or user with no password yet is asked to set one.
 
-   The script then goes through every known food that user hasn't sorted yet:
+   **Sort foods** goes through every known food that user hasn't sorted yet:
    ```
    [1/352] Fried Rice  (id 923de590)
-     1) Favorite  2) Meh  3) Hate  |  e) Ignore for everyone  w) Skip  q) Back  exit) Save and exit
+     1) Favorite  2) Meh  3) Hate  |  e) Ignore for everyone  w) Skip  q) Back  m) Menu  exit) Save and exit
    ```
-   `e` marks something that isn't a real entree or side (like a condiment) so it never counts as "new" for anyone. `q` undoes the previous answer. Changes are **only saved when you type `exit` or finish the list**; Ctrl+C quits without saving. Afterward, open the group's file in `data/secret/groups/` and add the meals it cares about, for example `"meals": ["Lunch", "Dinner"]`.
+   `e` marks something that isn't a real entree or side (like a condiment) so it never counts as "new" for anyone. `q` undoes the previous answer and `m` returns to the user's menu. Changes are **only saved when you type `exit`**; Ctrl+C quits without saving.
 
    You can also write the files by hand. Each group has a file in `data/secret/groups/` that lists its usernames, and each user has their own file in `data/secret/users/` that names their group. Both sides have to match, and a user can only be in one group. Favorites, mehs and hates are **item IDs**; look up IDs by food name in `data/foods.json`.
 
@@ -74,6 +80,7 @@ Picking a dining hall as a group is harder than it should be. Every person has f
    {
      "name": "My Group",
      "meals": ["Lunch", "Dinner"],
+     "report_time": "08:00",
      "users": ["ada"]
    }
    ```
@@ -98,16 +105,24 @@ Picking a dining hall as a group is harder than it should be. Every person has f
 
 5. **Run it**
    ```bash
-   python main.py               # today's menus
-   python main.py 2026-11-30    # a specific date (YYYY-MM-DD)
+   python main.py               # sends reports that are due now (what cron runs)
+   python main.py --force       # sends every group's report for today right now
+   python main.py 2026-11-30    # sends every group's report for that date right now
    python main.py --help
    ```
+   `--force` and a date ignore report times and don't count as the day's scheduled report.
 
-6. **Get the notification.** The run prints the group's topic (`PurdueDiningWatch-<code>`). Subscribe to it in the ntfy app or open `https://ntfy.sh/PurdueDiningWatch-<code>` in a browser.
+6. **Get the notification.** Subscribe to the group's topic, `PurdueDiningWatch-<ntfy_code>` (the code is in the group's file), in the ntfy app, or open `https://ntfy.sh/PurdueDiningWatch-<ntfy_code>` in a browser.
+
+7. **Schedule it (Linux PC).** Run `crontab -e` and add this line to run the bot every 15 minutes:
+   ```
+   */15 * * * * cd /path/to/PurdueDiningWatch && .venv/bin/python main.py >> logs/cron.log 2>&1
+   ```
+   Report times are read as the PC's local time, so set the PC to West Lafayette's (Eastern) time.
 
 ### Example
 
-**Input:** the group "Test Group" (3 users, meals Lunch and Dinner) and the date `2026-11-30`. The user John has these lists:
+**Input:** the group "Test Group" (3 users, meal: Lunch) and the date `2026-11-30`. The user John has these lists:
 - **favorites:** Margherita Pizza, Fried Rice
 - **mehs:** Salad Bar, Kettle Potato Chips
 - **hates:** Kiwi
@@ -116,7 +131,7 @@ Picking a dining hall as a group is harder than it should be. Every person has f
 python main.py 2026-11-30
 ```
 
-**Console output (Lunch section):**
+**Console output:**
 ```
 ===== Test Group: Lunch on 2026-11-30 (2 of 5 halls work for everyone) =====
 
@@ -130,14 +145,14 @@ python main.py 2026-11-30
   Gavin    4.0 pts | favs: ['Chinese Spicy Pork with Rice Noodles'] | mehs: ['Mini Spring Rolls'] | hates: [] | new: 36
   Grace    8.0 pts | favs: ['Vegetarian Burger'] | mehs: [] | hates: [] | new: 28
 
-ntfy: sent | email: sent (3 recipients)
+Test Group: ntfy: sent | email: sent (3 recipients)
 ```
 
 **Notification sent to ntfy and email:**
 ```
-Lunch on Mon, Nov 30 — Earhart
+Dining report — Mon, Nov 30
 
-Earhart · 11:00 AM – 2:00 PM · 27.0 pts
+LUNCH · Earhart · 11:00 AM – 2:00 PM · 27.0 pts
 
 Popular picks:
 • Fried Rice (2/3)
@@ -154,7 +169,7 @@ Note: A dining court supervisor can provide allergen information for menu offeri
 
 **Log line (`logs/notifications.log`):**
 ```
-2026-11-30 10:00:03 INFO day=2026-11-30 group="Test Group" meal=Lunch hall=Earhart | ntfy: sent | email: sent (3 recipients)
+2026-11-30 10:00:03 INFO day=2026-11-30 group="Test Group" Lunch=Earhart | ntfy: sent | email: sent (3 recipients)
 ```
 
 ## Roadmap
@@ -173,10 +188,12 @@ Note: A dining court supervisor can provide allergen information for menu offeri
 - [x] Notification logging
 - [x] `configure.py` setup script for creating groups/users and sorting foods
 - [x] Group and user passwords (Argon2 hashes) in `configure.py`
+- [x] Edit every group and user setting from `configure.py` menus
+- [x] Per-group daily report time, with one combined report per day
 - [ ] Retry failed network requests
 - [ ] Web UI for entering preferences
 - [ ] Login system for the web UI
-- [ ] Deploy to the Linux PC with a daily cron job
+- [ ] Deploy to the Linux PC with a cron job every 15 minutes
 - [ ] Testing and polish
 
 ## Demo
