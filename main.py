@@ -1,20 +1,71 @@
 from datetime import date
 
 from dining_bot.dining_client import DiningClient
+from dining_bot.models import Group, User
+from dining_bot.ranker import rank_meal
+
+# Settings fo rtest
+TEST_DAY = date(2026, 11, 30)  # Monday
+MEAL = "Lunch"
 
 client = DiningClient()
-menu = client.get_menu(date.today())
+menu = client.get_menu(TEST_DAY)
 
-print(f"Menus for {menu.date}")
-for hall in menu.halls.values():
-    print(f"\n=== {hall.name} ===")
-    for meal in hall.meals:
-        hours = f"{meal.start:%I:%M %p} - {meal.end:%I:%M %p}" if meal.start and meal.end else "no hours"
-        print(f"  {meal.name} ({meal.status}, {hours})")
-        for station in meal.stations:
-            print(f"    [{station.name}]")
-            for offering in station.offerings:
-                calories = offering.nutrition.get("Calories")
-                cal_text = f"{calories.label} cal" if calories and calories.label else "? cal"
-                tags = ", ".join(offering.tags) or "no tags"
-                print(f"      - {offering.name} ({cal_text}; {tags})")
+# Look up item IDs by name (client.item_names is filled in by get_menu)
+ids_by_name = {name: item_id for item_id, name in client.item_names.items()}
+
+
+# Converts a list of food names to item IDs, skipping any not on today's menu
+def ids(*names: str) -> list[str]:
+    return [ids_by_name[name] for name in names if name in ids_by_name]
+
+
+# Hardcoded test group
+group = Group([
+    User(
+        "alice",
+        favorites=ids("Margherita Pizza", "Fried Rice"),
+        mehs=ids("Salad Bar", "Kettle Potato Chips"),
+        hates=ids("Kiwi"),
+    ),
+    User(
+        "bob",
+        favorites=ids("Chinese Spicy Pork with Rice Noodles"),
+        mehs=ids("Margherita Pizza", "Mini Spring Rolls"),
+        restrictions=["Peanuts", "Tree Nuts"],
+        picky=True,
+    ),
+    User(
+        "cara",
+        favorites=ids("Vegetarian Burger", "Garlic Hummus"),
+        mehs=ids("Salad Bar", "Fried Rice"),
+        preferences=["Vegetarian"],
+    ),
+])
+
+# Runs ranker and prints results all fancily and stuff
+rankings = rank_meal(menu, group, MEAL)
+print(f"{MEAL} rankings for {TEST_DAY} ({len(rankings)} of {len(menu.halls)} halls work for everyone)")
+
+for place, ranking in enumerate(rankings, start=1):
+    print(f"\n#{place} {ranking.hall.name}: {ranking.score():.1f} points")
+
+    for username, user_ranking in ranking.user_rankings.items():
+        print(
+            f"  {username:<6} {user_ranking.score():5.1f} pts | "
+            f"favs: {[o.name for o in user_ranking.favs]} | "
+            f"mehs: {[o.name for o in user_ranking.mehs]} | "
+            f"hates: {[o.name for o in user_ranking.hates]} | "
+            f"new: {len(user_ranking.new)}"
+        )
+
+    # Users sharing a list are printed together
+    print("  popular items:")
+    printed: set[int] = set()
+    popular = ranking.popular_items()
+    for items in popular.values():
+        if id(items) in printed:
+            continue
+        printed.add(id(items))
+        users = [name for name, other in popular.items() if other is items]
+        print(f"    {', '.join(users)}: {[o.name for o in items]}")

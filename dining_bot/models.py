@@ -1,4 +1,4 @@
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from datetime import date, datetime
 
 
@@ -125,6 +125,50 @@ class DailyMenu:
     @classmethod
     def from_json(cls, day: date, raw: dict[str, dict]) -> "DailyMenu":
         return cls(date=day, halls={name: DiningHall.from_json(data) for name, data in raw.items()})
+
+
+# One person's food opinions and dietary tags (not frozen so it can be edited, e.g. from the web UI)
+@dataclass
+class User:
+    username: str
+    favorites: list[str] = field(default_factory=list)  # item IDs they love
+    mehs: list[str] = field(default_factory=list)  # item IDs they're indifferent to
+    hates: list[str] = field(default_factory=list)  # item IDs they dislike
+    preferences: list[str] = field(default_factory=list)  # tags they like, e.g. "Vegan" (any tag allowed)
+    restrictions: list[str] = field(default_factory=list)  # tags they must avoid, e.g. "Peanuts" (any tag allowed)
+    picky: bool = False  # picky users get no points for trying something new
+
+    # Builds a User from its JSON form; missing lists default to empty
+    @classmethod
+    def from_json(cls, data: dict) -> "User":
+        return cls(
+            username=data["username"],
+            favorites=list(data.get("favorites") or []),
+            mehs=list(data.get("mehs") or []),
+            hates=list(data.get("hates") or []),
+            preferences=list(data.get("preferences") or []),
+            restrictions=list(data.get("restrictions") or []),
+            picky=bool(data.get("picky", False)),
+        )
+
+    # Converts this User to a JSON-ready dict (keys match the field names)
+    def to_json(self) -> dict:
+        return asdict(self)
+
+
+# A group of users who eat together
+@dataclass
+class Group:
+    users: list[User] = field(default_factory=list)
+
+    # Builds a Group from its JSON form: {"users": [user JSON, ...]}
+    @classmethod
+    def from_json(cls, data: dict) -> "Group":
+        return cls(users=[User.from_json(user) for user in data.get("users") or []])
+
+    # Converts this Group to a JSON-ready dict
+    def to_json(self) -> dict:
+        return {"users": [user.to_json() for user in self.users]}
 
 
 # Converts an ISO timestamp like "2026-11-30T07:00:00-05:00" to a datetime (None stays None)

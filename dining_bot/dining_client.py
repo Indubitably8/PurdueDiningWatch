@@ -59,6 +59,8 @@ class DiningClient:
     def __init__(self, timeout: float = 10.0, session: requests.Session | None = None):
         self.timeout = timeout
         self.session = session or requests.Session()
+        # Every item ID seen so far -> its name; filled in by get_menu (to be saved as JSON later)
+        self.item_names: dict[str, str] = {}
 
     # Helper method to POST query
     def _post_query(self, query: str, variables: dict) -> dict:
@@ -85,14 +87,11 @@ class DiningClient:
         data = self._post_query(_MENU_QUERY, {"date": day.isoformat()})
         return {court: data[court.lower()] for court in DINING_COURTS}
 
-
-    # Converts the JSON data of one day of menus into useable model
-    def _to_model(self, day: date, raw: dict[str, dict]) -> DailyMenu:
-        return DailyMenu.from_json(day, raw)
-
     # Gets the parsed data of one day's menus
     def get_menu(self, day: date) -> DailyMenu:
-        return self._to_model(day, self.get_raw_menu(day))
+        menu = _to_model(day, self.get_raw_menu(day))
+        _record_item_names(menu, self.item_names)
+        return menu
 
     # Gets the parsed data of a range of dates' menus
     def get_menus(self, start: date, end: date) -> dict[date, DailyMenu]:
@@ -103,3 +102,15 @@ class DiningClient:
         # Builds and returns menu list
         days = (start + timedelta(days=offset) for offset in range((end - start).days + 1))
         return {day: self.get_menu(day) for day in days}
+
+# Converts the JSON data of one day of menus into useable model
+def _to_model(day: date, raw: dict[str, dict]) -> DailyMenu:
+    return DailyMenu.from_json(day, raw)
+
+# Adds every offering in a day's menu to the item ID -> name map
+def _record_item_names(menu: DailyMenu, names: dict[str, str]) -> None:
+    for hall in menu.halls.values():
+        for meal in hall.meals:
+            for station in meal.stations:
+                for offering in station.offerings:
+                    names[offering.id] = offering.name
