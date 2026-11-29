@@ -1,17 +1,9 @@
 import math
+from collections.abc import Collection
 from dataclasses import dataclass, field
 
+from dining_bot.data_manager import Config
 from dining_bot.models import DailyMenu, DiningHall, Group, Meal, Offering, User
-
-# Points each offering adds to a user's score
-FAV_POINTS = 3.0
-MEH_POINTS = 1.0
-NEW_POINTS = 0.5  # 0 for picky users
-
-# Most favs/mehs that count toward a user's score (extra items still appear in the lists)
-FAV_CAP = 5
-MEH_CAP = 10
-NEW_CAP = 10
 
 
 # One user's view of a single meal: which offerings they love, are fine with, hate, or could try
@@ -22,9 +14,10 @@ class UserRanking:
     mehs: list[Offering] = field(default_factory=list)
     hates: list[Offering] = field(default_factory=list)
     new: list[Offering] = field(default_factory=list)  # not in any list, passes restrictions + preferences
+    config: Config = field(default_factory=Config)  # scoring points and caps
 
-    # Sorts every offering at the meal into this user's lists
-    def sort_meal(self, meal: Meal) -> None:
+    # Sorts every offering at the meal into this user's lists; ignored foods (condiments etc.) never count as new
+    def sort_meal(self, meal: Meal, ignored: Collection[str] = ()) -> None:
         seen: set[str] = set()
         for station in meal.stations:
             for offering in station.offerings:
@@ -43,8 +36,8 @@ class UserRanking:
                     self.mehs.append(offering)
                 elif offering.id in self.user.hates:
                     self.hates.append(offering)
-                # New items must have every preference tag
-                elif all(offering.has_tag(tag) for tag in self.user.preferences):
+                # New items must not be ignored and must have every preference tag
+                elif offering.id not in ignored and all(offering.has_tag(tag) for tag in self.user.preferences):
                     self.new.append(offering)
 
     # True if this user has nothing at least "meh" to eat
@@ -57,25 +50,28 @@ class UserRanking:
 
     # This user's score for the meal
     def score(self) -> float:
-        new_points = 0.0 if self.user.picky else NEW_POINTS
-        favs = min(len(self.favs), FAV_CAP)
-        mehs = min(len(self.mehs), MEH_CAP)
-        new = min(len(self.new), NEW_CAP)
-        return FAV_POINTS * favs + MEH_POINTS * mehs + new_points * new
+        # Caps limit how many items of each kind count (extra items still appear in the lists)
+        config = self.config
+        new_points = 0.0 if self.user.picky else config.new_points
+        favs = min(len(self.favs), config.fav_cap)
+        mehs = min(len(self.mehs), config.meh_cap)
+        new = min(len(self.new), config.new_cap)
+        return config.fav_points * favs + config.meh_points * mehs + new_points * new
 
 
 # A whole group's view of one meal at one dining hall
 class Ranking:
     # Builds a UserRanking for every user in the group
-    def __init__(self, group: Group, hall: DiningHall, meal_name: str):
+    def __init__(self, group: Group, hall: DiningHall, meal_name: str,
+                 ignored: Collection[str] = (), config: Config | None = None):
         self.group = group
         self.hall = hall
         self.meal = hall.get_meal(meal_name)  # None if the hall doesn't serve this meal
         self.user_rankings: dict[str, UserRanking] = {}
         for user in group.users:
-            user_ranking = UserRanking(user)
+            user_ranking = UserRanking(user, config=config or Config())
             if self.meal:
-                user_ranking.sort_meal(self.meal)
+                user_ranking.sort_meal(self.meal, ignored)
             self.user_rankings[user.username] = user_ranking
 
     # The group's total score
@@ -134,8 +130,10 @@ class Ranking:
         return list(unique.values())
 
 
-# Ranks every dining hall for one meal; only halls where everyone has a fav or meh, best score first
-def rank_meal(menu: DailyMenu, group: Group, meal_name: str) -> list[Ranking]:
-    rankings = [Ranking(group, hall, meal_name) for hall in menu.halls.values()]
+# Ranks every dining hall for one meal; only halls where everyone has a fav or meh, best score first.
+# ignored = item IDs that never count as "something new" (e.g. DataManager.load_ignored())
+def rank_meal(menu: DailyMenu, group: Group, meal_name: str,
+              ignored: Collection[str] = (), config: Config | None = None) -> list[Ranking]:
+    rankings = [Ranking(group, hall, meal_name, ignored, config) for hall in menu.halls.values()]
     rankings = [ranking for ranking in rankings if ranking.everyone_can_eat()]
     return sorted(rankings, key=lambda ranking: ranking.score(), reverse=True)

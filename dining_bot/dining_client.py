@@ -1,14 +1,10 @@
+import json
 from datetime import date, timedelta
 
 import requests
 
+from dining_bot.data_manager import Config
 from dining_bot.models import DailyMenu
-
-# URL to v3 of Purdue Dining API used in this project
-GRAPHQL_URL = "https://api.hfs.purdue.edu/menus/v3/GraphQL"
-
-# List of dining halls to fetch from; ignores "dining courts" like 1bowl since those aren't targeted by this app
-DINING_COURTS = ("Earhart", "Ford", "Hillenbrand", "Wiley", "Windsor")
 
 # GraphQL fragment used to fetch needed data
 _MENU_FRAGMENT = """
@@ -41,24 +37,23 @@ fragment MenuFields on DiningCourt {
 }
 """
 
-# query string used in each request; joins request for each dining hall for one cumulative daily request
-_MENU_QUERY = (
-    "query DailyMenus($date: Date!) {\n"
-    # joins values from DINING_COURTS variable to make editing easier and ensure in proper format
-    + "\n".join(
-        f'  {court.lower()}: diningCourtByName(name: "{court}") {{ ...MenuFields }}'
-        for court in DINING_COURTS
-    )
-    + "\n}\n"
-    + _MENU_FRAGMENT
-)
+# Builds the query string used in each request; joins a request for each dining hall into one daily request.
+# Each hall gets an alias court0, court1, ... (hall names can contain spaces, which aliases can't)
+def _build_menu_query(courts: list[str]) -> str:
+    lines = [
+        # json.dumps quotes the name safely, e.g. "Wiley"
+        f"  court{index}: diningCourtByName(name: {json.dumps(court)}) {{ ...MenuFields }}"
+        for index, court in enumerate(courts)
+    ]
+    return "query DailyMenus($date: Date!) {\n" + "\n".join(lines) + "\n}\n" + _MENU_FRAGMENT
 
 # DiningClient class; creates an object which can fetch and convert data from the API into useable model
 class DiningClient:
-    # Constructor; accepts timeout (in seconds) of each request and Session object (creates one if none provided)
-    def __init__(self, timeout: float = 10.0, session: requests.Session | None = None):
-        self.timeout = timeout
+    # Constructor; accepts the bot's Config (defaults if none) and a Session object (creates one if none provided)
+    def __init__(self, config: Config | None = None, session: requests.Session | None = None):
+        self.config = config or Config()
         self.session = session or requests.Session()
+        self._menu_query = _build_menu_query(self.config.dining_courts)
         # Every item ID seen so far -> its name; filled in by get_menu (to be saved as JSON later)
         self.item_names: dict[str, str] = {}
 
@@ -66,9 +61,9 @@ class DiningClient:
     def _post_query(self, query: str, variables: dict) -> dict:
         # Build and POST HTTP request
         response = self.session.post(
-            GRAPHQL_URL,
+            self.config.api_url,
             json={"query": query, "variables": variables},
-            timeout=self.timeout,
+            timeout=self.config.request_timeout,
         )
 
         # Checks HTTP status code and, if 2xx, proceeds
@@ -84,8 +79,8 @@ class DiningClient:
 
     # Gets the unparsed JSON data for the menus of one given day
     def get_raw_menu(self, day: date) -> dict[str, dict]:
-        data = self._post_query(_MENU_QUERY, {"date": day.isoformat()})
-        return {court: data[court.lower()] for court in DINING_COURTS}
+        data = self._post_query(self._menu_query, {"date": day.isoformat()})
+        return {court: data[f"court{index}"] for index, court in enumerate(self.config.dining_courts)}
 
     # Gets the parsed data of one day's menus
     def get_menu(self, day: date) -> DailyMenu:

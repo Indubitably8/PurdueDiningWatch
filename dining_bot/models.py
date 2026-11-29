@@ -1,5 +1,10 @@
+import secrets
+import string
 from dataclasses import asdict, dataclass, field
 from datetime import date, datetime
+
+# Shared start of every group's ntfy topic; each group adds its own code, e.g. "PurdueDiningWatch-k3x9q7m2pa"
+NTFY_TOPIC_ROOT = "PurdueDiningWatch"
 
 
 # One nutrition fact for an offering, e.g. Protein: value=11.082, label="11g", daily_value="11%"
@@ -158,19 +163,44 @@ class User:
         return asdict(self)
 
 
-# A group of users who eat together
+# A group of users who eat together, and the meals they want recommendations for
 @dataclass
 class Group:
+    name: str
+    ntfy_code: str = field(default_factory=lambda: new_ntfy_code())  # unique part of the group's ntfy topic
+    meals: list[str] = field(default_factory=list)  # e.g. ["Lunch", "Dinner"] (not case-sensitive)
     users: list[User] = field(default_factory=list)
 
-    # Builds a Group from its JSON form: {"users": [user JSON, ...]}
+    # The group's full ntfy topic, e.g. "PurdueDiningWatch-k3x9q7m2pa"
+    @property
+    def ntfy_topic(self) -> str:
+        return f"{NTFY_TOPIC_ROOT}-{self.ntfy_code}"
+
+    # Builds a Group from its JSON form: {"name": ..., "ntfy_code": ..., "meals": [...], "users": [user JSON, ...]}
+    # A missing ntfy_code gets a new random one
     @classmethod
     def from_json(cls, data: dict) -> "Group":
-        return cls(users=[User.from_json(user) for user in data.get("users") or []])
+        return cls(
+            name=data["name"],
+            ntfy_code=data.get("ntfy_code") or new_ntfy_code(),
+            meals=list(data.get("meals") or []),
+            users=[User.from_json(user) for user in data.get("users") or []],
+        )
 
     # Converts this Group to a JSON-ready dict
     def to_json(self) -> dict:
-        return {"users": [user.to_json() for user in self.users]}
+        return {
+            "name": self.name,
+            "ntfy_code": self.ntfy_code,
+            "meals": list(self.meals),
+            "users": [user.to_json() for user in self.users],
+        }
+
+
+# Makes a new random code for a group's ntfy topic, e.g. "k3x9q7m2pa"
+def new_ntfy_code() -> str:
+    alphabet = string.ascii_lowercase + string.digits
+    return "".join(secrets.choice(alphabet) for _ in range(10))
 
 
 # Converts an ISO timestamp like "2026-11-30T07:00:00-05:00" to a datetime (None stays None)
