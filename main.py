@@ -39,9 +39,10 @@ for group in groups:
         for place, ranking in enumerate(rankings, start=1):
             print(f"\n#{place} {ranking.hall.name}: {ranking.score():.1f} points")
 
-            for username, user_ranking in ranking.user_rankings.items():
+            width = max(len(ur.user.display_name) for ur in ranking.user_rankings.values())
+            for user_ranking in ranking.user_rankings.values():
                 print(
-                    f"  {username:<6} {user_ranking.score():5.1f} pts | "
+                    f"  {user_ranking.user.display_name:<{width}} {user_ranking.score():5.1f} pts | "
                     f"favs: {[o.name for o in user_ranking.favs]} | "
                     f"mehs: {[o.name for o in user_ranking.mehs]} | "
                     f"hates: {[o.name for o in user_ranking.hates]} | "
@@ -56,7 +57,8 @@ for group in groups:
                 if id(items) in printed:
                     continue
                 printed.add(id(items))
-                users = [name for name, other in popular.items() if other is items]
+                users = [ranking.user_rankings[username].user.display_name
+                         for username, other in popular.items() if other is items]
                 print(f"    {', '.join(users)}: {[o.name for o in items]}")
 
         # Sends the best option via ntfy (the group's topic) and email (Gmail login from config, or env vars as a fallback)

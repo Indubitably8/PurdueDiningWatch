@@ -14,7 +14,7 @@ Picking a dining hall as a group is harder than it should be. Every person has f
 2. **`DiningClient`** sends a single GraphQL request to the Purdue Dining API (v3) for the menus of all five main dining courts on that day, and parses the response into model objects: `DailyMenu` → `DiningHall` → `Meal` → `Station` → `Offering`.
 3. **`DataManager`** loads the saved data from JSON files:
    - the bot's settings (`config.json`)
-   - every group and its users (`groups/*.json`)
+   - every group (`groups/*.json`, listing its usernames) and every user (`users/*.json`, each naming the one group they belong to)
    - every food seen so far (`foods.json`)
    - a list of "ignored" foods, such as condiments and minor sides, that shouldn't count as something new to try (`ignored_foods.json`)
 4. **The ranker** (`ranker.py`) scores each dining hall for each of the group's meals:
@@ -28,7 +28,7 @@ Picking a dining hall as a group is harder than it should be. Every person has f
 | | |
 |---|---|
 | **Language** | Python 3 (developed on 3.14) |
-| **Libraries** | `requests` (HTTP for the API and ntfy). Standard library: `smtplib`/`email` (Gmail), `dataclasses` (models), `json`, `logging`, `argparse`, `secrets` |
+| **Libraries** | `requests` (HTTP for the API and ntfy), `argon2-cffi` (password hashing). Standard library: `getpass` (hidden password entry), `smtplib`/`email` (Gmail), `dataclasses` (models), `json`, `logging`, `argparse`, `secrets` |
 | **External services** | Purdue Dining API v3 (GraphQL, no key needed), ntfy.sh (push notifications), Gmail SMTP (email) |
 | **Data storage** | JSON files in `data/` (foods, ignored foods) and `data/secret/` (config and groups, which are gitignored), plus a plain-text log in `logs/` |
 | **Tools** | PyCharm, Git/GitHub. cron is planned for daily runs on a Linux PC |
@@ -54,33 +54,45 @@ Picking a dining hall as a group is harder than it should be. Every person has f
    ```bash
    python configure.py
    ```
-   Type a group name and a username (case-insensitive; new names are created after a y/n check). The script then goes through every known food that user hasn't sorted yet:
+   Type a group name and a username (case-insensitive; new names are created after a y/n check). Passwords are typed hidden and stored only as Argon2 hashes:
+   - **New group:** set a password for the group.
+   - **New user joining an existing group:** enter the group's password, then set the user's own password.
+   - **Existing user:** enter that user's password to edit them.
+   - Three wrong tries ends the script without saving. A group or user with no password yet (from before passwords existed) is asked to set one.
+
+   The script then goes through every known food that user hasn't sorted yet:
    ```
    [1/352] Fried Rice  (id 923de590)
      1) Favorite  2) Meh  3) Hate  |  e) Ignore for everyone  w) Skip  q) Back  exit) Save and exit
    ```
    `e` marks something that isn't a real entree or side (like a condiment) so it never counts as "new" for anyone. `q` undoes the previous answer. Changes are **only saved when you type `exit` or finish the list**; Ctrl+C quits without saving. Afterward, open the group's file in `data/secret/groups/` and add the meals it cares about, for example `"meals": ["Lunch", "Dinner"]`.
 
-   You can also write the file by hand at `data/secret/groups/my-group.json`. Favorites, mehs and hates are **item IDs**; look up IDs by food name in `data/foods.json`.
+   You can also write the files by hand. Each group has a file in `data/secret/groups/` that lists its usernames, and each user has their own file in `data/secret/users/` that names their group. Both sides have to match, and a user can only be in one group. Favorites, mehs and hates are **item IDs**; look up IDs by food name in `data/foods.json`.
+
+   `data/secret/groups/my-group.json`:
    ```json
    {
      "name": "My Group",
      "meals": ["Lunch", "Dinner"],
-     "users": [
-       {
-         "username": "Alice",
-         "favorites": ["76759e78-e23e-4e43-b077-e7e03dfafb0f", "923de590-b346-44f9-962d-dbec39f26ab5"],
-         "mehs": ["fe840b88-8888-4e79-ab2e-814dd9e7a45f"],
-         "hates": [],
-         "preferences": [],
-         "restrictions": ["Peanuts"],
-         "picky": false,
-         "email": null
-       }
-     ]
+     "users": ["ada"]
    }
    ```
-   (Those IDs are Margherita Pizza, Fried Rice and Salad Bar.) Leave out `ntfy_code`. On the first run the bot gives the group a random code and saves it to the file.
+   `data/secret/users/ada.json`:
+   ```json
+   {
+     "group": "My Group",
+     "username": "ada",
+     "display_name": "Ada",
+     "favorites": ["76759e78-e23e-4e43-b077-e7e03dfafb0f", "923de590-b346-44f9-962d-dbec39f26ab5"],
+     "mehs": ["fe840b88-8888-4e79-ab2e-814dd9e7a45f"],
+     "hates": [],
+     "preferences": [],
+     "restrictions": ["Peanuts"],
+     "picky": false,
+     "email": null
+   }
+   ```
+   (Those IDs are Margherita Pizza, Fried Rice and Salad Bar.) Leave out `ntfy_code`. On the first run the bot gives the group a random code and saves it to the group's file. Also leave out `password_hash`; `configure.py` asks for a password the first time the group or user is used.
 
 4. **(Optional) Turn on email.** The first run creates `data/secret/config.json` with default settings. Put a Gmail address and a Gmail app password in `gmail_address` and `gmail_app_password`, or set the `GMAIL_ADDRESS` and `GMAIL_APP_PASSWORD` environment variables instead. If these are blank, email is skipped and ntfy still works.
 
@@ -160,6 +172,7 @@ Note: A dining court supervisor can provide allergen information for menu offeri
 - [x] Command-line date argument (defaults to today)
 - [x] Notification logging
 - [x] `configure.py` setup script for creating groups/users and sorting foods
+- [x] Group and user passwords (Argon2 hashes) in `configure.py`
 - [ ] Retry failed network requests
 - [ ] Web UI for entering preferences
 - [ ] Login system for the web UI

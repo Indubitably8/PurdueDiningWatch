@@ -135,7 +135,8 @@ class DailyMenu:
 # One person's food opinions and dietary tags (not frozen so it can be edited, e.g. from the web UI)
 @dataclass
 class User:
-    username: str
+    username: str  # unique ID, used for file names and group lists
+    display_name: str = ""  # shown in all output; blank = same as username
     favorites: list[str] = field(default_factory=list)  # item IDs they love
     mehs: list[str] = field(default_factory=list)  # item IDs they're indifferent to
     hates: list[str] = field(default_factory=list)  # item IDs they dislike
@@ -143,12 +144,19 @@ class User:
     restrictions: list[str] = field(default_factory=list)  # tags they must avoid, e.g. "Peanuts" (any tag allowed)
     picky: bool = False  # picky users get no points for trying something new
     email: str | None = None  # where to email recommendations (None = no email)
+    password_hash: str | None = None  # Argon2 hash of the password for editing this user (see dining_bot/auth.py)
+
+    # Fills in a blank display name with the username
+    def __post_init__(self):
+        if not self.display_name:
+            self.display_name = self.username
 
     # Builds a User from its JSON form; missing lists default to empty
     @classmethod
     def from_json(cls, data: dict) -> "User":
         return cls(
             username=data["username"],
+            display_name=data.get("display_name") or "",
             favorites=list(data.get("favorites") or []),
             mehs=list(data.get("mehs") or []),
             hates=list(data.get("hates") or []),
@@ -156,6 +164,7 @@ class User:
             restrictions=list(data.get("restrictions") or []),
             picky=bool(data.get("picky", False)),
             email=data.get("email") or None,
+            password_hash=data.get("password_hash") or None,
         )
 
     # Converts this User to a JSON-ready dict (keys match the field names)
@@ -170,6 +179,7 @@ class Group:
     ntfy_code: str = field(default_factory=lambda: new_ntfy_code())  # unique part of the group's ntfy topic
     meals: list[str] = field(default_factory=list)  # e.g. ["Lunch", "Dinner"] (not case-sensitive)
     users: list[User] = field(default_factory=list)
+    password_hash: str | None = None  # Argon2 hash of the password for joining/editing this group (see dining_bot/auth.py)
 
     # The group's full ntfy topic, e.g. "PurdueDiningWatch-k3x9q7m2pa"
     @property
@@ -185,6 +195,7 @@ class Group:
             ntfy_code=data.get("ntfy_code") or new_ntfy_code(),
             meals=list(data.get("meals") or []),
             users=[User.from_json(user) for user in data.get("users") or []],
+            password_hash=data.get("password_hash") or None,
         )
 
     # Converts this Group to a JSON-ready dict
@@ -194,6 +205,7 @@ class Group:
             "ntfy_code": self.ntfy_code,
             "meals": list(self.meals),
             "users": [user.to_json() for user in self.users],
+            "password_hash": self.password_hash,
         }
 
 

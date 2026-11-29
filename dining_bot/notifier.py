@@ -151,8 +151,8 @@ def _format_ranking(ranking: Ranking, config: Config) -> str:
 
     # A short summary line for each person
     lines += ["", "For each person:"]
-    for username, user_ranking in ranking.user_rankings.items():
-        lines.append(f"• {username}: {_summarize_user(user_ranking, config.summary_items_shown)}")
+    for user_ranking in ranking.user_rankings.values():
+        lines.append(f"• {user_ranking.user.display_name}: {_summarize_user(user_ranking, config.summary_items_shown)}")
 
     # Dining hall's note at the bottom, if it has one
     if ranking.hall.notes:
