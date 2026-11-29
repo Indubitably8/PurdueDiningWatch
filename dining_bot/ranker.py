@@ -1,3 +1,4 @@
+import math
 from dataclasses import dataclass, field
 
 from dining_bot.models import DailyMenu, DiningHall, Group, Meal, Offering, User
@@ -110,6 +111,17 @@ class Ranking:
             remaining -= best_group
 
         return result
+
+    # Items liked (fav or meh) by at least min_users people, most-liked first.
+    # Default threshold: at least 2 people and at least half the group.
+    # Returns [(offering, number of users who like it)].
+    def widely_liked(self, min_users: int | None = None) -> list[tuple[Offering, int]]:
+        if min_users is None:
+            min_users = max(2, math.ceil(len(self.user_rankings) / 2))
+        liked = [ur.liked_ids() for ur in self.user_rankings.values()]
+        counts = [(offering, sum(offering.id in ids for ids in liked)) for offering in self._offerings()]
+        popular = [(offering, count) for offering, count in counts if count >= min_users]
+        return sorted(popular, key=lambda pair: pair[1], reverse=True)  # stable: ties keep menu order
 
     # Every unique offering at this meal, in menu order
     def _offerings(self) -> list[Offering]:

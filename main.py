@@ -1,7 +1,9 @@
+import os
 from datetime import date
 
 from dining_bot.dining_client import DiningClient
 from dining_bot.models import Group, User
+from dining_bot.notifier import Notifier
 from dining_bot.ranker import rank_meal
 
 # Settings fo rtest
@@ -23,20 +25,20 @@ def ids(*names: str) -> list[str]:
 # Hardcoded test group
 group = Group([
     User(
-        "alice",
+        "john",
         favorites=ids("Margherita Pizza", "Fried Rice"),
         mehs=ids("Salad Bar", "Kettle Potato Chips"),
         hates=ids("Kiwi"),
     ),
     User(
-        "bob",
+        "gavin",
         favorites=ids("Chinese Spicy Pork with Rice Noodles"),
         mehs=ids("Margherita Pizza", "Mini Spring Rolls"),
         restrictions=["Peanuts", "Tree Nuts"],
         picky=True,
     ),
     User(
-        "cara",
+        "grace",
         favorites=ids("Vegetarian Burger", "Garlic Hummus"),
         mehs=ids("Salad Bar", "Fried Rice"),
         preferences=["Vegetarian"],
@@ -69,3 +71,11 @@ for place, ranking in enumerate(rankings, start=1):
         printed.add(id(items))
         users = [name for name, other in popular.items() if other is items]
         print(f"    {', '.join(users)}: {[o.name for o in items]}")
+
+# Sends the best option to ntfy; the topic comes from the NTFY_TOPIC environment variable to keep it out of git
+ntfy_topic = os.environ.get("NTFY_TOPIC")
+if ntfy_topic:
+    Notifier(topic=ntfy_topic, email="", password="").notify(TEST_DAY, MEAL, rankings)
+    print(f"\nPosted to ntfy topic '{ntfy_topic}'")
+else:
+    print("\nNTFY_TOPIC not set, skipping ntfy post")
