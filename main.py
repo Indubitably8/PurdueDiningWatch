@@ -29,6 +29,7 @@ group = Group([
         favorites=ids("Margherita Pizza", "Fried Rice"),
         mehs=ids("Salad Bar", "Kettle Potato Chips"),
         hates=ids("Kiwi"),
+        email=os.environ.get("TEST_EMAIL"),  # set TEST_EMAIL to receive the test email (None = no email)
     ),
     User(
         "gavin",
@@ -72,10 +73,13 @@ for place, ranking in enumerate(rankings, start=1):
         users = [name for name, other in popular.items() if other is items]
         print(f"    {', '.join(users)}: {[o.name for o in items]}")
 
-# Sends the best option to ntfy; the topic comes from the NTFY_TOPIC environment variable to keep it out of git
-ntfy_topic = os.environ.get("NTFY_TOPIC")
-if ntfy_topic:
-    Notifier(topic=ntfy_topic, email="", password="").notify(TEST_DAY, MEAL, rankings)
-    print(f"\nPosted to ntfy topic '{ntfy_topic}'")
-else:
-    print("\nNTFY_TOPIC not set, skipping ntfy post")
+# Sends the best option via ntfy and email; settings come from environment variables to keep them out of git
+ntfy_topic = os.environ.get("NTFY_TOPIC", "")
+gmail_address = os.environ.get("GMAIL_ADDRESS", "")
+gmail_password = os.environ.get("GMAIL_APP_PASSWORD", "")
+email_ready = bool(gmail_address and gmail_password and any(user.email for user in group.users))
+
+if ntfy_topic or email_ready:
+    Notifier(topic=ntfy_topic, email=gmail_address, password=gmail_password).notify(TEST_DAY, MEAL, group, rankings)
+print(f"\nntfy: {'posted' if ntfy_topic else 'skipped'}")
+print(f"email: {'sent' if email_ready else 'skipped'}")

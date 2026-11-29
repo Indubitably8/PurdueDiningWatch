@@ -79,8 +79,8 @@ class Meal:
     def from_json(cls, data: dict) -> "Meal":
         return cls(
             name=data["name"],
-            type=data.get("type"),
-            status=data.get("status"),
+            type=data.get("type") or "",
+            status=data.get("status") or "",
             start=_parse_time(data.get("startTime")),
             end=_parse_time(data.get("endTime")),
             notes=data.get("notes"),
@@ -137,6 +137,7 @@ class User:
     preferences: list[str] = field(default_factory=list)  # tags they like, e.g. "Vegan" (any tag allowed)
     restrictions: list[str] = field(default_factory=list)  # tags they must avoid, e.g. "Peanuts" (any tag allowed)
     picky: bool = False  # picky users get no points for trying something new
+    email: str | None = None  # where to email recommendations (None = no email)
 
     # Builds a User from its JSON form; missing lists default to empty
     @classmethod
@@ -149,6 +150,7 @@ class User:
             preferences=list(data.get("preferences") or []),
             restrictions=list(data.get("restrictions") or []),
             picky=bool(data.get("picky", False)),
+            email=data.get("email") or None,
         )
 
     # Converts this User to a JSON-ready dict (keys match the field names)
