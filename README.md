@@ -50,7 +50,18 @@ Picking a dining hall as a group is harder than it should be. Every person has f
    pip install -r requirements.txt
    ```
 
-3. **Create a group.** Group files are private and not in the repo, so make one at `data/secret/groups/my-group.json`. Favorites, mehs and hates are **item IDs**. Look up IDs by food name in `data/foods.json`.
+3. **Create a group.** Group files are private and not in the repo, so make one with the setup script:
+   ```bash
+   python configure.py
+   ```
+   Type a group name and a username (case-insensitive; new names are created after a y/n check). The script then goes through every known food that user hasn't sorted yet:
+   ```
+   [1/352] Fried Rice  (id 923de590)
+     1) Favorite  2) Meh  3) Hate  |  e) Ignore for everyone  w) Skip  q) Back  exit) Save and exit
+   ```
+   `e` marks something that isn't a real entree or side (like a condiment) so it never counts as "new" for anyone. `q` undoes the previous answer. Changes are **only saved when you type `exit` or finish the list**; Ctrl+C quits without saving. Afterward, open the group's file in `data/secret/groups/` and add the meals it cares about, for example `"meals": ["Lunch", "Dinner"]`.
+
+   You can also write the file by hand at `data/secret/groups/my-group.json`. Favorites, mehs and hates are **item IDs**; look up IDs by food name in `data/foods.json`.
    ```json
    {
      "name": "My Group",
@@ -148,6 +159,7 @@ Note: A dining court supervisor can provide allergen information for menu offeri
 - [x] Multiple groups, each with its own meals and ntfy topic
 - [x] Command-line date argument (defaults to today)
 - [x] Notification logging
+- [x] `configure.py` setup script for creating groups/users and sorting foods
 - [ ] Retry failed network requests
 - [ ] Web UI for entering preferences
 - [ ] Login system for the web UI
