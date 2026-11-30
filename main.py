@@ -80,6 +80,7 @@ def main(argv: list[str] | None = None, data: DataManager | None = None, notifie
     client.item_names.update(data.load_foods())  # start with every food seen on previous runs
     menu = client.get_menu(day)
     data.save_foods(client.item_names)  # save any new foods from this menu
+    data.save_food_tags(client.item_tags)  # and their tags (configure.py uses them)
     ignored = data.load_ignored()
 
     notifier = notifier or Notifier(config)

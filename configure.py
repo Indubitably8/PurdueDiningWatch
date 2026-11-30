@@ -268,15 +268,29 @@ def user_settings(session: _Session, data: DataManager, user: User) -> None:
         session.dirty = True
 
 
-# Finds the foods a user hasn't sorted yet, then walks through them
+# Finds the foods a user hasn't sorted yet, then walks through them.
+# Foods that go against the user's preferences/restrictions are hated automatically instead of asked about
+# (foods whose tags are unknown are always asked about).
 def _sort_user_foods(session: _Session, data: DataManager, user: User) -> None:
     # Every saved food that isn't ignored or already in one of the user's lists, grouped by name and sorted
     ignored = data.load_ignored() | session.newly_ignored
     rated = set(user.favorites) | set(user.mehs) | set(user.hates)
+    tags = data.load_food_tags()
     by_name: dict[str, list[str]] = {}
+    auto_hated: set[str] = set()  # names
     for item_id, name in data.load_foods().items():
-        if item_id not in ignored and item_id not in rated:
+        if item_id in ignored or item_id in rated:
+            continue
+        if item_id in tags and user.rejects(tags[item_id]):
+            user.hates.append(item_id)
+            auto_hated.add(name)
+        else:
             by_name.setdefault(name, []).append(item_id)
+    if auto_hated:
+        session.food_answers["auto"] += len(auto_hated)
+        session.dirty = True
+        print(f"\nAutomatically hated {len(auto_hated)} foods that don't fit {user.display_name}'s "
+              f"preferences/restrictions.")
     foods = sorted(by_name.items(), key=lambda food: food[0].lower())
     if not foods:
         print(f"\n{user.display_name} has already sorted every food.")
@@ -376,8 +390,8 @@ def main(data: DataManager | None = None) -> None:
     answers = session.food_answers
     print(f"\nSaved {path}.")
     if answers:
-        print(f"Foods: {answers['1']} favorites, {answers['2']} mehs, {answers['3']} hates, "
-              f"{answers['e']} ignored, {answers['w']} skipped.")
+        print(f"Foods: {answers['1']} favorites, {answers['2']} mehs, {answers['3']} hates "
+              f"(+{answers['auto']} automatic), {answers['e']} ignored, {answers['w']} skipped.")
 
 
 if __name__ == "__main__":

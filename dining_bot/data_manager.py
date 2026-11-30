@@ -76,6 +76,7 @@ class DataManager:
         self.data_dir = data_dir
         self.foods_path = data_dir / "foods.json"
         self.ignored_path = data_dir / "ignored_foods.json"
+        self.food_tags_path = data_dir / "food_tags.json"  # item ID -> tags, e.g. ["Vegetarian", "Soy"]
         self.config_path = data_dir / "secret" / "config.json"
         self.groups_dir = data_dir / "secret" / "groups"  # one JSON file per group (name, ntfy code, meals)
         self.users_dir = data_dir / "secret" / "users"  # one JSON file per user, with the name of their one group
@@ -185,6 +186,16 @@ class DataManager:
         merged = _read_json(self.foods_path)
         merged.update(foods)
         _write_json(self.foods_path, {item_id: name for item_id, name in merged.items() if item_id not in ignored})
+
+    # Loads the item ID -> tags map (foods whose tags were never seen aren't in it)
+    def load_food_tags(self) -> dict[str, list[str]]:
+        return _read_json(self.food_tags_path)
+
+    # Saves the item ID -> tags map, merged with what's already saved
+    def save_food_tags(self, tags: dict[str, list[str]]) -> None:
+        merged = _read_json(self.food_tags_path)
+        merged.update(tags)
+        _write_json(self.food_tags_path, merged)
 
     # Loads the ignored foods as an item ID -> food name map
     def load_ignored(self) -> dict[str, str]:

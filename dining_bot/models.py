@@ -149,6 +149,13 @@ class User:
     email: str | None = None  # where to email recommendations (None = no email)
     password_hash: str | None = None  # Argon2 hash of the password for editing this user (see dining_bot/auth.py)
 
+    # True if a food with these tags goes against this user's settings: it has a restricted tag,
+    # or is missing one of their preference tags (not case-sensitive)
+    def rejects(self, tags: list[str]) -> bool:
+        lowered = {tag.lower() for tag in tags}
+        return (any(tag.lower() in lowered for tag in self.restrictions)
+                or not all(tag.lower() in lowered for tag in self.preferences))
+
     # Fills in a blank display name with the username
     def __post_init__(self):
         if not self.display_name:

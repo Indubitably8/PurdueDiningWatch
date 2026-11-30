@@ -15,7 +15,7 @@ Picking a dining hall as a group is harder than it should be. Every person has f
 3. **`DataManager`** loads the saved data from JSON files:
    - the bot's settings (`config.json`)
    - every group (`groups/*.json`, listing its usernames) and every user (`users/*.json`, each naming the one group they belong to)
-   - every food seen so far (`foods.json`)
+   - every food seen so far (`foods.json`) and its dietary tags (`food_tags.json`)
    - a list of "ignored" foods, such as condiments and minor sides, that shouldn't count as something new to try (`ignored_foods.json`)
 4. **The ranker** (`ranker.py`) scores each dining hall for each of the group's meals:
    - Each user's offerings are sorted into **favorites** (3 points), **mehs** (1 point), **hates** (0 points) and **new** items (0.5 points; 0 for picky users). Each category has a cap so a huge menu can't win on volume alone.
@@ -71,7 +71,7 @@ Picking a dining hall as a group is harder than it should be. Every person has f
    [1/352] Fried Rice  (id 923de590)
      1) Favorite  2) Meh  3) Hate  |  e) Ignore for everyone  w) Skip  q) Back  m) Menu  exit) Save and exit
    ```
-   `e` marks something that isn't a real entree or side (like a condiment) so it never counts as "new" for anyone. `q` undoes the previous answer and `m` returns to the user's menu. Changes are **only saved when you type `exit`**; Ctrl+C quits without saving.
+   Foods that go against the user's preferences or restrictions (for example, anything not tagged Vegetarian for a user who prefers Vegetarian) are hated automatically and never asked about. `e` marks something that isn't a real entree or side (like a condiment) so it never counts as "new" for anyone. `q` undoes the previous answer and `m` returns to the user's menu. Changes are **only saved when you type `exit`**; Ctrl+C quits without saving.
 
    You can also write the files by hand. Each group has a file in `data/secret/groups/` that lists its usernames, and each user has their own file in `data/secret/users/` that names their group. Both sides have to match, and a user can only be in one group. Favorites, mehs and hates are **item IDs**; look up IDs by food name in `data/foods.json`.
 
@@ -198,4 +198,4 @@ Note: A dining court supervisor can provide allergen information for menu offeri
 
 ## Demo
 
-[Video walkthrough]()
+[Video walkthrough](https://www.youtube.com/watch?v=udcrTHV37TA)
